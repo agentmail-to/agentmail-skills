@@ -1,7 +1,7 @@
 {
   "sourceRepo": "agentmail-to/agentmail-mcp",
-  "sourceCommit": "89b7b65cbf2d94c3798ca4c0e8d5a911cd6b8f26",
-  "manifestSha256": "4c4a1b92228bb8a705d21bf4e65efa0524ea55a0fd5090281561701d5ad5a3c4",
+  "sourceCommit": "07e43870682931dfc3ddd81c2b7fcb0ba8eec725",
+  "manifestSha256": "7d3e22a8c43d256364942e91eef85957a2907922f7d520598b8ea720843fc777",
   "tools": [
     "agent_attach_human",
     "agent_verify",
