@@ -37,13 +37,13 @@ const webhooks = await client.webhooks.list();
 await client.webhooks.delete(webhook.webhookId);
 ```
 
-`webhooks.update` can only add/remove `inbox_ids` / `pod_ids` — it cannot change `url` or `event_types`. See [SKILL.md — API gotchas](../SKILL.md#api-gotchas).
+`webhooks.update` can change `url`, `description`, `enabled` and `event_types` (the list is replaced as a whole), and add or remove `inbox_ids` / `pod_ids`. See [SKILL.md, API gotchas](../SKILL.md#api-gotchas).
 
 ## Delivery rules
 
 - Verify every request before parsing or acting on it.
 - Preserve the raw request body for signature verification.
-- Deduplicate with `svix-id`; retries reuse the same identifier.
+- Deduplicate on the `event_id` in the body. It is the same on every retry and on every webhook that receives the event, while `svix-id` differs between webhooks registered at different levels.
 - Reject stale or invalid `svix-timestamp` and `svix-signature` values through the Svix library.
 - Return a successful response quickly and process verified events asynchronously.
 - Fetch the full message when the event does not contain the body, including payloads where large bodies are omitted.
@@ -93,7 +93,7 @@ def receive_webhook():
     try:
         # Raises on a bad signature or stale timestamp. Svix 2.x returns None, so parse the raw body
         # yourself once it passes.
-        Webhook(secret).verify(payload, request.headers)
+        Webhook(secret).verify(payload, dict(request.headers))
     except WebhookVerificationError:
         return "", 400
 
@@ -125,7 +125,7 @@ Core event names include `message.received`, `message.sent`, `message.delivered`
 }
 ```
 
-Large message bodies may be omitted from the payload; fetch the full message when `text`/`html` is not present.
+Large message bodies are omitted from the payload, and `body_url` is set instead: fetch the full message in that case. Do not test for a missing `text`, because HTML-only mail has none either.
 
 ## Delivery retries
 

@@ -14,12 +14,12 @@ const client = new AgentMailClient({
 });
 const socket = await client.websockets.connect();
 
-socket.on("open", () => {
-  socket.sendSubscribe({
-    type: "subscribe",
-    inboxIds: ["agent@agentmail.to"],
-    eventTypes: ["message.received"],
-  });
+// connect() resolves once the socket is open, so subscribe right away.
+// An "open" handler added here would miss the first connection.
+socket.sendSubscribe({
+  type: "subscribe",
+  inboxIds: ["agent@agentmail.to"],
+  eventTypes: ["message.received"],
 });
 
 socket.on("message", (event) => {
@@ -74,18 +74,29 @@ Explicitly subscribe to `message.received.spam`, `message.received.blocked`, or 
 
 ## Reconnection
 
-The SDK does not auto-reconnect. Reconnect with exponential backoff and resubscribe on every connection:
+The TypeScript SDK reconnects and re-subscribes on its own. The Python SDK does not: reconnect with backoff and resubscribe on every connection. A clean close ends the loop without an exception, so wait before reconnecting in that case too.
 
 ```python
+import time
+
+from agentmail import Subscribe
+from agentmail.core.api_error import ApiError
+from websockets.exceptions import InvalidStatus
+
 backoff = 1
 while True:
     try:
         with client.websockets.connect() as socket:
             socket.send_subscribe(Subscribe(inbox_ids=["agent@agentmail.to"]))
-            backoff = 1  # reset after a successful connection
             for event in socket:
+                backoff = 1  # reset once events are flowing
                 ...
+    except (ApiError, InvalidStatus) as exc:
+        status = exc.status_code if isinstance(exc, ApiError) else exc.response.status_code
+        if status in (401, 403):
+            raise  # a retry with the same key will not help
     except Exception:
-        time.sleep(backoff)
-        backoff = min(backoff * 2, 60)
+        pass  # dropped connection or network failure
+    time.sleep(backoff)  # also after a clean close, which raises nothing
+    backoff = min(backoff * 2, 60)
 ```
