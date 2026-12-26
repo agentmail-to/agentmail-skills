@@ -1,91 +1,145 @@
 # WebSockets
 
-Use WebSockets for low-latency events without exposing a public webhook endpoint. Reconnect, resubscribe, and make event processing idempotent.
+Receiving events over an open connection, without a public URL. Read it when writing a long-running process that needs low latency. Event names and payload shapes are in [events.md](events.md). For code that starts and stops, use a [polling webhook](webhooks.md#polling-webhooks) instead.
+
+## Contents
+
+- [TypeScript](#typescript)
+- [Python](#python)
+- [Python reconnect loop](#python-reconnect-loop)
+- [Python handler style](#python-handler-style)
+- [Subscription filters](#subscription-filters)
+- [Error messages](#error-messages)
+- [Missed events](#missed-events)
 
 ## TypeScript
 
-Current event objects use `type: "event"`; the API event name is in `eventType`.
-
 ```typescript
-import { AgentMailClient } from "agentmail";
-
-const client = new AgentMailClient({
-  apiKey: process.env.AGENTMAIL_API_KEY,
-});
 const socket = await client.websockets.connect();
-
-socket.on("open", () => {
-  socket.sendSubscribe({
-    type: "subscribe",
-    inboxIds: ["agent@agentmail.to"],
-    eventTypes: ["message.received"],
-  });
-});
 
 socket.on("message", (event) => {
   if (event.type === "subscribed") {
-    console.log("Subscribed", event.inboxIds);
-  } else if (event.type === "event" && event.eventType === "message.received") {
-    console.log(event.message.subject);
+    console.log("subscribed", event.inboxIds);
+  } else if (event.type === "error") {
+    console.error(event.name, event.message);
+  } else if (event.eventType === "message.received") {
+    console.log(event.eventId, event.message.subject);
   }
 });
+socket.on("error", (error) => console.error(error.message));
+
+socket.sendSubscribe({ type: "subscribe", inboxIds: ["agent@agentmail.to"], eventTypes: ["message.received"] });
 ```
 
-Do not compare `event.type` to `message.received`; that is an API event name, not the envelope discriminator.
+- **Subscribe right after `await connect()`, not inside `socket.on("open")`.** `connect()` resolves once the socket is already open, so an `open` handler added afterwards does not fire for the first connection and the subscribe is never sent.
+- **`on` keeps one handler per event name.** A second `socket.on("message", ...)` replaces the first.
+- **The SDK reconnects and re-subscribes on its own**, with jittered backoff up to 60 s. Do not add your own reconnect loop, and do not subscribe again on `open`.
+- Reconnecting stops on `socket.close()`, on the `abortSignal` passed to `connect`, or when the server refuses the handshake with 401, 402 or 403, which is reported to the `error` handler. A 403 can also mean the organization is at its WebSocket connection limit.
+- **A refused first connection rejects `connect()`** with an event object that has a `message` but is not an `Error` instance. The SDK does not retry it.
+- An event the installed SDK does not recognize reaches the handler as raw snake_case JSON, with `eventType` undefined. Ignore events you do not match.
 
 ## Python
 
-Use generated event classes, and inspect `event.event_type` when distinguishing received-message variants. For async code, use `AsyncAgentMail` and `async with` / `async for` — see [python.md](python.md#async-client).
-
 ```python
-from agentmail import AgentMail, MessageReceivedEvent, Subscribe, Subscribed
-
-client = AgentMail()
+from agentmail import Error, MessageReceivedEvent, Subscribe, Subscribed
 
 with client.websockets.connect() as socket:
-    socket.send_subscribe(
-        Subscribe(
-            inbox_ids=["agent@agentmail.to"],
-            event_types=["message.received"],
-        )
-    )
-
+    socket.send_subscribe(Subscribe(inbox_ids=["agent@agentmail.to"], event_types=["message.received"]))
     for event in socket:
         if isinstance(event, Subscribed):
-            print("Subscribed", event.inbox_ids)
-        elif isinstance(event, MessageReceivedEvent):
-            print(event.event_type, event.message.subject)
+            print("subscribed", event.inbox_ids)
+        elif isinstance(event, Error):
+            raise RuntimeError(f"{event.name}: {event.message}")
+        elif isinstance(event, MessageReceivedEvent) and event.event_type == "message.received":
+            print(event.event_id, event.message.subject)
 ```
 
-Explicitly subscribe to `message.received.spam`, `message.received.blocked`, or `message.received.unauthenticated` only when the credential has the required label permissions and the application intentionally processes those messages.
-
-## Event types
-
-| Event | Python class | TypeScript type |
-|---|---|---|
-| Subscription confirmed | `Subscribed` | `AgentMail.Subscribed` |
-| New email received | `MessageReceivedEvent` | `AgentMail.MessageReceivedEvent` |
-| Email sent | `MessageSentEvent` | `AgentMail.MessageSentEvent` |
-| Email delivered | `MessageDeliveredEvent` | `AgentMail.MessageDeliveredEvent` |
-| Email bounced | `MessageBouncedEvent` | `AgentMail.MessageBouncedEvent` |
-| Spam complaint | `MessageComplainedEvent` | `AgentMail.MessageComplainedEvent` |
-| Email rejected | `MessageRejectedEvent` | `AgentMail.MessageRejectedEvent` |
-| Domain verified | `DomainVerifiedEvent` | `AgentMail.DomainVerifiedEvent` |
-
-## Reconnection
-
-The SDK does not auto-reconnect. Reconnect with exponential backoff and resubscribe on every connection:
+With `AsyncAgentMail` as `client`:
 
 ```python
-backoff = 1
+from agentmail import Error, MessageReceivedEvent, Subscribe
+
+async with client.websockets.connect() as socket:
+    await socket.send_subscribe(Subscribe(inbox_ids=["agent@agentmail.to"], event_types=["message.received"]))
+    async for event in socket:
+        if isinstance(event, Error):
+            raise RuntimeError(f"{event.name}: {event.message}")
+        if isinstance(event, MessageReceivedEvent) and event.event_type == "message.received":
+            print(event.event_id, event.message.subject)
+```
+
+- `connect()` is a context manager: use `with` or `async with`, and do not await it.
+- **Check `event.event_type` as well as the class.** All four `message.received*` types use `MessageReceivedEvent`, and so does any event the installed SDK cannot match, with `message` set to `None`.
+- Do not pass `api_key` to `connect()`: that puts the key in the URL. The client already sends it in a header.
+
+## Python reconnect loop
+
+**The Python SDK does not reconnect.** A clean close by the server ends the `for` loop with no exception, so the loop must also wait after a normal exit.
+
+```python
+import random
+import time
+
+from agentmail import Error, MessageReceivedEvent, Subscribe
+from agentmail.core.api_error import ApiError
+from websockets.exceptions import InvalidStatus, WebSocketException
+
+delay = 1.0
 while True:
+    started = time.monotonic()
     try:
         with client.websockets.connect() as socket:
-            socket.send_subscribe(Subscribe(inbox_ids=["agent@agentmail.to"]))
-            backoff = 1  # reset after a successful connection
+            socket.send_subscribe(Subscribe(inbox_ids=["agent@agentmail.to"], event_types=["message.received"]))
             for event in socket:
-                ...
-    except Exception:
-        time.sleep(backoff)
-        backoff = min(backoff * 2, 60)
+                if isinstance(event, Error):
+                    raise RuntimeError(f"{event.name}: {event.message}")
+                if isinstance(event, MessageReceivedEvent) and event.event_type == "message.received":
+                    print(event.event_id, event.message.subject)
+    except (ApiError, InvalidStatus) as exc:
+        status = exc.status_code if isinstance(exc, ApiError) else exc.response.status_code
+        if status in (401, 403):
+            raise  # Bad key, or (403) the organization is at its WebSocket connection limit.
+    except (OSError, WebSocketException):
+        pass  # Dropped connection or network failure.
+
+    if time.monotonic() - started > 60:
+        delay = 1.0  # The connection was healthy, so start the backoff over.
+    time.sleep(random.uniform(delay / 2, delay))
+    delay = min(delay * 2, 60.0)
 ```
+
+- **Catch both `ApiError` and `InvalidStatus` for a refused handshake.** The async client raises `ApiError`, but the sync client raises `websockets.exceptions.InvalidStatus`. Code that catches only `ApiError` treats a bad key as a network failure and retries it forever.
+- **Catch `ApiError` and `OSError` from your own handler code inside the `for` loop.** Otherwise this loop treats them as connection failures and the event is lost.
+
+## Python handler style
+
+```python
+from agentmail import Subscribe
+from agentmail.core.events import EventType
+
+with client.websockets.connect() as socket:
+    socket.on(EventType.MESSAGE, lambda event: print(event))
+    socket.on(EventType.ERROR, lambda exc: print("error", exc))  # Drops arrive here, not raised.
+    socket.send_subscribe(Subscribe(inbox_ids=["agent@agentmail.to"]))
+    socket.start_listening()  # Blocks until the connection closes.
+```
+
+- **Import `EventType` from `agentmail.core.events`.** `agentmail.EventType` is a different thing: the type of webhook event names. Handlers fire only while `start_listening()` runs. With `AsyncAgentMail`, await it.
+
+## Subscription filters
+
+- **No `inbox_ids` or `pod_ids`:** everything the API key can reach.
+- **No `event_types`:** every type except calendar events, which arrive only if you name them. Spam, blocked and unauthenticated mail is included only if the key had the matching label permission when the connection opened.
+- **Naming a restricted type without its permission makes the subscribe fail.** See the [permissions](events.md#event-types).
+- **A new subscribe replaces the event types of earlier ones** for the same inboxes or pods on that connection. List every type you want each time.
+
+## Error messages
+
+The server can send a message with `type: "error"`, `name` and `message`. It arrives with the events, not as an exception and not in the TypeScript `error` handler, so handle it or the failure goes unnoticed. The class is `agentmail.Error` in Python (not an exception class) and `AgentMail.Error_` in TypeScript (trailing underscore).
+
+## Missed events
+
+- **Events sent while you are disconnected are not replayed**, including during an automatic TypeScript reconnect.
+- Catch up each time the `subscribed` message arrives: list messages with `after` set to the last timestamp you processed and `ascending` set to true, as in [Catching up after an outage](webhooks.md#catching-up-after-an-outage). With Agent Armor (Labs) in Hold mode, skip messages labeled `agent-armor-held`: listing returns them before release.
+- New events already arrive live while you catch up, so deduplicate events on `event_id`, and listed messages on `inbox_id` plus `message_id`.
+- Bodies are omitted sooner than on webhooks. See [Omitted bodies](events.md#omitted-bodies).
