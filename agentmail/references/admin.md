@@ -22,8 +22,10 @@ Custom domains require a paid plan; `@agentmail.to` inboxes are free and need no
 
 ### DKIM/SPF gotchas
 
-- **AWS Route 53 DKIM records**: the DKIM TXT value must be split into two quoted strings with no space between them. `"first-part""second-part"` is correct; `"first-part" "second-part"` (with a space) breaks verification.
-- **One SPF record per domain**: a domain can only have a single SPF TXT record. If you already send mail through another service, merge AgentMail's `include:` into the existing record instead of adding a second one, e.g. `v=spf1 include:spf.agentmail.to include:other.com ~all`.
+- **Use the records the API returns**: add exactly the entries in `domain.records`, at the hostnames shown there. Do not hand-write an AgentMail `include:`.
+- **SPF lives on the MAIL FROM subdomain, not the root domain**: AgentMail sends from `mail.yourdomain.com`, which gets its own SPF record (`v=spf1 include:amazonses.com -all`) and an MX record for bounces and complaints. Leave an existing root-domain SPF record unchanged. Never add `include:agentmail.to` or `include:spf.agentmail.to`: neither hostname publishes SPF, so the include makes SPF fail with a permanent error.
+- **One SPF record per hostname**: the root domain and `mail.yourdomain.com` are different hostnames, so each can hold its own record. Merge mechanisms into one record only when two services share the same hostname.
+- **AWS Route 53 TXT values**: wrap every TXT value in double quotes. A DKIM value longer than 255 characters (domains created before AgentMail moved to 1024-bit keys) must be split into two quoted strings on one line of the same record; a space between them is fine. A line break between the strings creates two records and breaks DKIM.
 
 ## Allow/block lists
 
