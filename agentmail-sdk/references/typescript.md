@@ -1,6 +1,6 @@
 # TypeScript SDK
 
-These examples target `agentmail` 0.5.14. Path parameters are positional; request bodies are objects.
+These examples were checked against `agentmail` 0.5.67. Path parameters are positional; request bodies are objects.
 
 ## Contents
 
@@ -60,11 +60,11 @@ const threads = await client.inboxes.threads.list(inbox.inboxId, { limit: 20 });
 const thread = await client.inboxes.threads.get(inbox.inboxId, message.threadId);
 ```
 
-Use the `search` methods on inbox messages or threads for full-text queries. `getRaw` returns the raw MIME source of a message. `reply()` has no `subject` parameter — see [SKILL.md — API gotchas](../SKILL.md#api-gotchas). Max 50 recipients across `to` + `cc` + `bcc` combined on `send()`.
+Use the `search` methods on inbox messages or threads for full-text queries. `getRaw` returns a signed `downloadUrl` for the raw MIME source, not the source itself. `reply()` has no `subject` parameter: see [SKILL.md, API gotchas](../SKILL.md#api-gotchas). Max 50 recipients across `to` + `cc` + `bcc` combined on `send()`.
 
 ## Labels
 
-AgentMail has no built-in read/unread flag; use labels to track processing state.
+AgentMail adds the `unread` label to received mail. Remove it once a message is handled, and use your own labels for further processing state.
 
 ```typescript
 await client.inboxes.messages.update(inbox.inboxId, message.messageId, {
@@ -89,7 +89,7 @@ while (response.nextPageToken) {
 
 ## Errors and retries
 
-Both SDKs raise/throw on error responses and automatically retry 5xx, 408, 409, and 429 (default: 2 retries). On a 429, read the `Retry-After` header. Override retries client-wide with `maxRetries`, or per call with `requestOptions`.
+The SDK throws on error responses and automatically retries 408, 429 and 5xx (default: 2 retries), honoring `Retry-After`. Unlike the Python SDK, it does not retry 409. Override retries client-wide with `maxRetries`, or per call in the request options.
 
 ```typescript
 const client = new AgentMailClient({ apiKey: process.env.AGENTMAIL_API_KEY, maxRetries: 5 });
@@ -138,10 +138,8 @@ const fileBytes = Buffer.from(await res.arrayBuffer());
 ```
 
 Signed URLs point at `cdn.agentmail.to`, not `api.agentmail.to` — an egress allowlist with only the API host will fail the fetch even though `getAttachment` succeeded.
-```
 
 Send attachments with either base64 `content` or a supported `url`, plus a filename and content type.
-
 
 ## Pods (multi-tenant isolation)
 

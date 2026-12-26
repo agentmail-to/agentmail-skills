@@ -4,7 +4,7 @@ These are the admin-adjacent SDK calls with enough sharp edges to document direc
 
 ## Domains
 
-Set `feedback_enabled` / `feedbackEnabled` to `true` on create to route bounce and complaint notifications to your inboxes (optional in the API and SDKs; the CLI requires the flag). The response's `records` field lists the SPF/DKIM/DMARC verification records to add at your registrar.
+`feedback_enabled` / `feedbackEnabled` routes bounce and complaint notifications to your inboxes. It defaults to `true` in the API and SDKs (the CLI requires the flag). The response's `records` field lists the DNS records to add at your registrar.
 
 ```python
 domain = client.domains.create(domain="yourdomain.com", feedback_enabled=True)
@@ -18,7 +18,7 @@ const domain = await client.domains.create({ domain: "yourdomain.com", feedbackE
 await client.domains.verify(domain.domainId);
 ```
 
-Custom domains require a paid plan; `@agentmail.to` inboxes are free and need no verification.
+Custom domains are available on every plan, within plan limits; `@agentmail.to` inboxes need no verification.
 
 ### DKIM/SPF gotchas
 
@@ -29,7 +29,7 @@ Custom domains require a paid plan; `@agentmail.to` inboxes are free and need no
 
 ## Allow/block lists
 
-Entries are flat: one `(inbox_id, direction, type, entry)` tuple per call — there is no batch update and no `.allow` / `.block` sub-namespace. `direction` is `"send"`, `"receive"`, or `"reply"`. `type` is `"allow"` or `"block"`; block takes priority over allow. `create` also accepts an optional `reason` for documenting why an entry was added.
+Entries are flat: one `(inbox_id, direction, type, entry)` tuple per call — there is no batch update and no `.allow` / `.block` sub-namespace. `direction` is `"send"`, `"receive"`, or `"reply"`. `type` is `"allow"` or `"block"`. `create` also accepts an optional `reason` for documenting why an entry was added.
 
 ```python
 client.inboxes.lists.create(inbox_id="agent@agentmail.to", direction="receive", type="allow", entry="boss@company.com")
@@ -57,6 +57,6 @@ AgentMail inboxes are also reachable over standard IMAP and SMTP for legacy mail
 | Protocol | Host | Port | Auth |
 |---|---|---|---|
 | IMAP | `imap.agentmail.to` | 993 (SSL) | inbox address + API key |
-| SMTP | `smtp.agentmail.to` | 465 (SSL) | inbox address + API key |
+| SMTP | `smtp.agentmail.to` | 465 (SSL) or 587 (STARTTLS) | inbox address + API key |
 
 See https://docs.agentmail.to/imap-smtp for further setup details.

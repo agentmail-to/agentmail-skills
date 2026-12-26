@@ -1,6 +1,6 @@
 # Python SDK
 
-These examples target `agentmail` 0.5.6. Python methods use snake_case, and configured organization-level inbox creation uses a request object.
+These examples were checked against `agentmail` 2.0.39. Python methods use snake_case, and organization-level inbox creation uses a request object.
 
 ## Contents
 
@@ -80,11 +80,11 @@ thread = client.inboxes.threads.get(
 )
 ```
 
-Use the `search` methods on inbox messages or threads for full-text queries. `get_raw` returns the raw MIME source of a message. `reply()` has no `subject` parameter — see [SKILL.md — API gotchas](../SKILL.md#api-gotchas). Max 50 recipients across `to` + `cc` + `bcc` combined on `send()`.
+Use the `search` methods on inbox messages or threads for full-text queries. `get_raw` returns a signed `download_url` for the raw MIME source, not the source itself. `reply()` has no `subject` parameter: see [SKILL.md, API gotchas](../SKILL.md#api-gotchas). Max 50 recipients across `to` + `cc` + `bcc` combined on `send()`.
 
 ## Labels
 
-AgentMail has no built-in read/unread flag; use labels to track processing state.
+AgentMail adds the `unread` label to received mail. Remove it once a message is handled, and use your own labels for further processing state.
 
 ```python
 client.inboxes.messages.update(
@@ -111,7 +111,7 @@ while response.next_page_token:
 
 ## Errors and retries
 
-Both SDKs raise/throw on error responses and automatically retry 5xx, 408, 409, and 429 (default: 2 retries). On a 429, read the `Retry-After` header. The `AgentMail` constructor has no `max_retries` argument — override retries per call with `request_options`.
+The SDK raises on error responses and automatically retries 408, 409, 429 and 5xx (default: 2 retries), honoring `Retry-After`. The `AgentMail` constructor has no `max_retries` argument: override retries per call with `request_options`.
 
 ```python
 client.inboxes.messages.send(
@@ -128,7 +128,7 @@ client.inboxes.messages.send(
 ```python
 draft = client.inboxes.drafts.create(
     inbox_id=inbox.inbox_id,
-    to="customer@example.com",
+    to=["customer@example.com"],  # drafts take lists only
     subject="Pending approval",
     text="Draft content",
     client_id="draft-customer-123",
@@ -179,7 +179,10 @@ inbox = client.pods.inboxes.create(pod_id=pod.pod_id, username="notifications", 
 inboxes = client.pods.inboxes.list(pod_id=pod.pod_id)
 threads = client.pods.threads.list(pod_id=pod.pod_id)   # top-level threads.list has no pod filter
 pods = client.pods.list()
-client.pods.delete(pod_id=pod.pod_id)
+
+# A pod must be empty before it can be deleted: remove its inboxes (and any API keys and domains) first.
+client.pods.inboxes.delete(pod_id=pod.pod_id, inbox_id=inbox.inbox_id)
+client.pods.delete(pod_id=pod.pod_id)  # 409 until the inbox deletion has finished
 ```
 
 ## Async client
@@ -188,6 +191,7 @@ For async codebases, use `AsyncAgentMail` in place of `AgentMail`; it mirrors th
 
 ```python
 from agentmail import AsyncAgentMail
+from agentmail.inboxes.types import CreateInboxRequest
 
 client = AsyncAgentMail()
 inbox = await client.inboxes.create(request=CreateInboxRequest(username="support"))

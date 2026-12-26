@@ -61,7 +61,7 @@ body = message.extracted_text or message.text or message.extracted_html or messa
 - Use positional arguments for TypeScript path parameters, such as `get(inboxId)` and `send(inboxId, request)`.
 - Use `CreateInboxRequest` for configured organization-level inbox creation in Python.
 - Fetch a full message or thread before reading body content; list responses can contain summaries only.
-- For inbound replies, use `extracted_text` / `extracted_html`, not `text` / `html` — they strip quoted history and signatures. Some clients (Gmail, Outlook) send forwards as HTML-only, so treat `html` as the primary fallback and `text` as optional.
+- For inbound replies, use `extracted_text` / `extracted_html`, not `text` / `html`: they strip quoted history but keep the sender's signature. For forwarded mail, read `text` / `html`, because extraction can drop the forwarded content. HTML-only mail has no `text`, so fall back to the HTML fields.
 - Reply and forward with a message ID, not a thread ID.
 - Follow `next_page_token` or `nextPageToken` until the requested result range is complete.
 - Use a stable `client_id` or `clientId` for idempotent create operations.
@@ -71,20 +71,20 @@ body = message.extracted_text or message.text or message.extracted_html or messa
 
 Traps that don't match intuition — read these before writing code, not after it fails.
 
-- **No `messages.delete`.** Neither SDK supports deleting an individual message. To remove a conversation, delete the whole thread.
+- **`messages.delete` and `threads.delete` are permanent.** To trash instead, add the `trash` label with `messages.update`.
 - **`reply()` has no `subject` parameter.** The parent subject is auto-reused (`Re:`-prefixed). To change subject, send a new message instead.
-- **`webhooks.update` is add/remove-only.** It can only add or remove `inbox_ids` / `pod_ids`; it cannot change `url` or `event_types` — delete and recreate instead.
+- **`webhooks.update` replaces `event_types` as a whole.** It can also change `url`, `description` and `enabled`, and add or remove `inbox_ids` / `pod_ids`, so there is no need to delete and recreate.
 - **Top-level `threads.list` has no `pod_id` filter.** To scope to one pod, use `client.pods.threads.list(pod_id)`.
 - **Allow/block lists have no bulk update.** One `(direction, type, entry)` per call; change = delete then recreate. See [admin.md](references/admin.md).
-- **The metrics method is `.query`, not `.get`.**
+- **The metrics methods are `query_events`, `query_usage` and `query_rates`** (`queryEvents` and so on). There is no `.query` or `.get`.
 - **`max_retries` is constructor-level in TypeScript only.** Python overrides per call via `request_options`; TypeScript accepts `maxRetries` in the constructor.
 - **Python `inboxes.create` takes a request object, not flat kwargs** — but `client.pods.inboxes.create` *does* take flat kwargs.
 - **`get_attachment` returns a signed URL, not bytes.** The URL expires in ~1 hour and points at `cdn.agentmail.to` — fetch immediately, never persist the URL. See [python.md](references/python.md#drafts-and-attachments) / [typescript.md](references/typescript.md#drafts-and-attachments).
-- **Two runtime-only event types exist:** `message.received.spam` and `message.received.blocked` are accepted by the API but absent from the SDK's typed Literal; type checkers flag them as plain strings — expected, not a bug.
+- **Spam, blocked and unauthenticated mail arrives only under its own event type** (`message.received.spam`, `message.received.blocked`, `message.received.unauthenticated`), never also as `message.received`. Each needs the matching label-read permission.
 
 ## Agent sign-up
 
-Create an account and API key from code, no console needed. Requires `agentmail>=0.4.15` in Python.
+Create an account and API key from code, no console needed.
 
 ```python
 client = AgentMail()  # no api_key needed for sign-up
@@ -104,7 +104,7 @@ const authed = new AgentMailClient({ apiKey: response.apiKey });
 await authed.agent.verify({ otpCode: "123456" });
 ```
 
-**Warning:** calling `sign_up` / `signUp` again with the same `human_email` ROTATES the API key — the old key stops working immediately. This is destructive, not idempotent: never call it just to "check" or "re-fetch" a key, and never treat repeated calls as safe.
+**Warning:** calling `sign_up` / `signUp` again with the same `human_email` ROTATES the API key, and the old key stops working. This is destructive, not idempotent: never call it just to "check" or "re-fetch" a key, and never treat repeated calls as safe. To send a fresh code without rotating the key, call `agent.attach_human` / `attachHuman`.
 
 ## References
 
