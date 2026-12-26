@@ -10,7 +10,7 @@ Use this when "my agent's email didn't arrive." Find the branch that matches the
 
 ## Delivered, but landing in spam
 
-- Check the sending domain's DKIM and SPF records for the two known misconfigurations: a Route 53 DKIM TXT value with a space between its quoted halves, and a second competing SPF record instead of one merged record. See [admin.md](admin.md#dkimspf-gotchas).
+- Check the sending domain's DNS against the entries in `domain.records`. The usual misconfigurations: the SPF or MX record missing from the `mail` subdomain, a leftover `include:agentmail.to` or `include:spf.agentmail.to` in any SPF record, two SPF records on one hostname, and a Route 53 DKIM value split across two lines. See [admin.md](admin.md#dkimspf-gotchas).
 - Confirm the domain was actually verified — `domains.create()` returns a `records` field listing what to add at your registrar; `domains.verify()` must succeed afterward.
 
 ## Inbound mail never arrives ("blocked" or missing)
